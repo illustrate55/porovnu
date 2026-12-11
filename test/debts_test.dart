@@ -1,0 +1,129 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:porovnu/src/data.dart';
+
+Group demo() {
+  return Group(
+    id: 'ABC123',
+    title: 'Квартира 12',
+    members: const [
+      Member(id: 'a', name: 'Аня'),
+      Member(id: 'i', name: 'Иван'),
+      Member(id: 'm', name: 'Маша'),
+    ],
+  );
+}
+
+void main() {
+  test('трата 1 200 ₽ на троих даёт два долга по 400 ₽', () {
+    final group = demo()
+      ..expenses.add(
+        const Expense(
+          id: 'e',
+          amount: 1200,
+          note: 'Продукты',
+          payerId: 'i',
+          memberIds: ['a', 'i', 'm'],
+        ),
+      );
+
+    final debts = debtsOf(group);
+
+    expect(debts.map((debt) => '${debt.fromId}:${debt.amount}').toList(),
+        ['a:400', 'm:400']);
+    expect(
+      debts.first.notes.single,
+      'Продукты: 1\u00A0200\u00A0₽ / 3 = 400\u00A0₽, по 400\u00A0₽ с каждого.',
+    );
+    expect(yourDebtLine('Иван', 400), 'Вы должны Ивану 400\u00A0₽');
+    expect(otherDebtLine('Маша', 'Иван', 400), 'Маша должна Ивану 400\u00A0₽');
+  });
+
+  test('отметка расчёта обнуляет только долг того, кто её поставил', () {
+    final group = demo()
+      ..expenses.add(
+        const Expense(
+            id: 'e',
+            amount: 1200,
+            note: 'Продукты',
+            payerId: 'i',
+            memberIds: ['a', 'i', 'm']),
+      )
+      ..settlements
+          .add(const Settlement(id: 's', fromId: 'a', toId: 'i', amount: 400));
+
+    final debts = debtsOf(group);
+
+    expect(debts.map((debt) => debt.fromId).toList(), ['m']);
+    expect(debts.single.amount, 400);
+  });
+
+  test('человека можно не включать в деление', () {
+    final group = demo()
+      ..expenses.add(const Expense(
+          id: 'e',
+          amount: 900,
+          note: 'Мясо',
+          payerId: 'i',
+          memberIds: ['a', 'i']));
+
+    final debts = debtsOf(group);
+
+    expect(debts.single.fromId, 'a');
+    expect(debts.single.amount, 450);
+  });
+
+  test('встречные траты сворачиваются в один остаток', () {
+    final group = demo()
+      ..expenses.add(const Expense(
+          id: 'e1',
+          amount: 300,
+          note: 'Хлеб',
+          payerId: 'a',
+          memberIds: ['a', 'i']))
+      ..expenses.add(const Expense(
+          id: 'e2',
+          amount: 100,
+          note: 'Молоко',
+          payerId: 'i',
+          memberIds: ['a', 'i']));
+
+    final debts = debtsOf(group);
+
+    expect(debts.single.fromId, 'i');
+    expect(debts.single.toId, 'a');
+    expect(debts.single.amount, 100);
+  });
+
+  test('остаток от деления в 1 ₽ получает первый участник', () {
+    final group = demo()
+      ..expenses.add(const Expense(
+          id: 'e',
+          amount: 1000,
+          note: 'Связь',
+          payerId: 'i',
+          memberIds: ['a', 'i', 'm']));
+
+    final debts = debtsOf(group);
+
+    expect(debts.map((debt) => '${debt.fromId}:${debt.amount}').toList(),
+        ['a:334', 'm:333']);
+  });
+
+  test('код читается из ссылки, снимок переживает запись', () {
+    expect(extractCode('ab12cd'), 'AB12CD');
+    expect(extractCode('https://example.com/g/ZX33QQ'), 'ZX33QQ');
+    expect(extractCode('код zx33qq'), 'ZX33QQ');
+    expect(extractCode(''), isNull);
+    expect(parseNeighborNames('Иван, Маша, иван', 'Аня'), ['Иван', 'Маша']);
+    expect(parseNeighborNames('Аня, Иван', 'аня'), ['Иван']);
+
+    final group = demo();
+    final raw = Snapshot(groups: [group], you: {'ABC123': 'a'});
+    final restored = Snapshot.decode(
+      '{"groups":[{"id":"ABC123","title":"Квартира 12","members":[{"id":"a","name":"Аня"},{"id":"i","name":"Иван"},{"id":"m","name":"Маша"}],"expenses":[],"settlements":[]}],"you":{"ABC123":"a"}}',
+    );
+    expect(restored.find('abc123')?.title, group.title);
+    expect(restored.you['ABC123'], raw.you['ABC123']);
+    expect(Snapshot.decode('не json').groups, isEmpty);
+  });
+}
